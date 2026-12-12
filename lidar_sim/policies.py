@@ -265,6 +265,123 @@ class ProjectAPolicy(Policy):
         return {"steps_to_loc": a.steps_to_loc, "final_P_goal": round(a.p_goal, 6), "n_fallbacks": a.n_fallbacks}
 
 
+class AlphaPolicy(Policy):
+    """A solved POMDP policy: alpha vectors from an APPL/SARSOP ``.policy`` file (t13).
+
+    ``pomdp_file`` is the file that was solved (written by ``build_pomdp.py``),
+    ``policy_file`` the solver's output. The belief is updated with the model
+    *in the .pomdp file* (the model the policy was solved for, §3.4), and the
+    action is ``act[argmax_k Gamma_k . b]`` with ``b(init) = b(term) = 0``. The
+    file starts in ``init``, whose free first step leads to b0; the robot
+    starts right after it, from b0 corrected with the observation at reset. The sensing
+    codes of the env are mapped to the file's observations through
+    ``<pomdp_file>.obs.json``; a code the file does not have is impossible under
+    the model and counts as a fallback, like any other impossible observation.
+
+    ``reset`` checks that the env's maze (walls and goals) is the one the file
+    was built for, so a policy can never run on the wrong maze.
+    """
+
+    name = "alpha"
+    DEFAULTS = {"pomdp_file": None, "policy_file": None}
+
+    @classmethod
+    def check_params(cls, params):
+        out = {}
+        for key in ("pomdp_file", "policy_file"):
+            v = params[key]
+            if v is not None and (not isinstance(v, str) or not v):
+                raise ValueError(f"{key} must be a path or null, got {v!r}")
+            out[key] = v
+        return out
+
+    def __init__(self, **params):
+        import json
+        from pathlib import Path
+
+        from pomdp_io import INIT, TERM, parse_cassandra, read_policy_xml
+
+        super().__init__(**params)
+        if self.params["pomdp_file"] is None or self.params["policy_file"] is None:
+            raise ValueError("the alpha policy needs policy.params.alpha.pomdp_file and policy_file")
+        pomdp_path = Path(self.params["pomdp_file"])
+        model = parse_cassandra(pomdp_path)
+        meta = json.loads(pomdp_path.with_suffix(".obs.json").read_text())
+        if meta["observations"] != model.observations or meta["actions"] != [a.name for a in Action]:
+            raise ValueError(f"{pomdp_path}: the .obs.json map does not match the .pomdp file")
+        self.gamma, self.alpha_actions = read_policy_xml(self.params["policy_file"])
+        n = len(model.states) - 2
+        if model.states[n:] != [INIT, TERM]:
+            raise ValueError(f"{pomdp_path}: expected the cells followed by {INIT} and {TERM}")
+        if self.gamma.shape[1] != n + 2:
+            raise ValueError(f"alpha vectors have length {self.gamma.shape[1]}, the POMDP has {n + 2} states")
+        if self.alpha_actions.min() < 0 or self.alpha_actions.max() >= len(Action):
+            raise ValueError("alpha vector action index out of range")
+        self.maze_hash = meta["maze_hash"]
+        self.obs_codes = np.asarray(meta["obs_codes"][:-1], dtype=np.int64)
+        self.T = model.T[:len(MOVE_ACTIONS), :n, :n]
+        self.C = model.T[:len(MOVE_ACTIONS), :n, n + 1]
+        self.Z_file = model.O[0, :n, :-1]
+        self.b0 = model.T[0, n, :n]                    # where init leads: the kidnapped start
+        self.cell_gamma = self.gamma[:, :n]
+        self.goal_mask = np.zeros(n, dtype=bool)
+        cols = int(model.states[n - 1].split("_")[1]) + 1     # last cell is c<rows-1>_<cols-1>
+        for r, c in meta["goal_cells"]:
+            self.goal_mask[r * cols + c] = True
+        self.filter = None
+        self._filters: dict[tuple, Any] = {}
+        self._last: Action | None = None
+
+    def reset(self, env_info, rng):
+        from belief import BayesFilter
+
+        super().reset(env_info, rng)
+        if env_info.sensing is None:
+            raise ValueError("the alpha policy needs observations: build the env with sensing")
+        if maze_content_hash(env_info.wall_map, env_info.goal_cells) != self.maze_hash:
+            raise ValueError(f"{self.params['pomdp_file']} was built for another maze (or other goal cells)")
+        key = (env_info.sensing.R,)
+        if key not in self._filters:
+            n_codes = (env_info.sensing.R + 2) ** 4
+            if self.obs_codes.size and self.obs_codes.max() >= n_codes:
+                raise ValueError("the POMDP file was built with a larger sensing range R")
+            Z = np.zeros((self.Z_file.shape[0], n_codes))
+            Z[:, self.obs_codes] = self.Z_file
+            self._filters[key] = BayesFilter(self.T, self.C, Z)
+        self.filter = self._filters[key]
+        self._last = None
+
+    def value(self, belief: np.ndarray) -> float:
+        """max_k Gamma_k . b over the cells (b(init) = b(term) = 0): the policy's value estimate."""
+        return float((self.cell_gamma @ belief).max())
+
+    def act(self, obs, info):
+        b = self.filter.reset(self.b0, obs) if self._last is None else self.filter.update(self._last, obs)
+        k = int(np.argmax(self.cell_gamma @ b))
+        self._last = Action(int(self.alpha_actions[k]))
+        return self._last
+
+    def episode_stats(self):
+        b = self.filter.belief
+        return {
+            "final_P_goal": None if b is None else round(float(b[self.goal_mask].sum()), 6),
+            "n_fallbacks": self.filter.n_fallbacks,
+        }
+
+
+def maze_content_hash(wall_map: np.ndarray, goal_cells) -> str:
+    """Same recipe as ``runner.LoadedMaze.maze_hash`` (walls + goal cells)."""
+    import hashlib
+    import json
+
+    wall_map = np.asarray(wall_map)
+    h = hashlib.sha256()
+    h.update(np.asarray(wall_map.shape, dtype=np.int64).tobytes())
+    h.update(np.ascontiguousarray(wall_map != 0, dtype=np.uint8).tobytes())
+    h.update(json.dumps(sorted((int(r), int(c)) for r, c in goal_cells)).encode())
+    return h.hexdigest()[:16]
+
+
 # --------------------------------------------------------------------------
 # Registry
 # --------------------------------------------------------------------------
@@ -273,6 +390,7 @@ POLICIES: dict[str, type[Policy]] = {
     RandomPolicy.name: RandomPolicy,
     OracleBFSPolicy.name: OracleBFSPolicy,
     ProjectAPolicy.name: ProjectAPolicy,
+    AlphaPolicy.name: AlphaPolicy,
 }
 POLICY_NAMES: tuple[str, ...] = tuple(POLICIES)
 

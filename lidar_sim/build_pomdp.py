@@ -65,6 +65,7 @@ def export(cfg, maze, out: str | Path):
     obs_path = out.with_suffix(".obs.json")
     obs_path.write_text(json.dumps({
         "maze": maze.name, "maze_hash": maze.maze_hash,
+        "goal_cells": [list(g) for g in sorted(maze.goal_cells)],
         "lam": cfg.pomdp.lam, "gamma": cfg.pomdp.gamma,
         "states": m.states, "actions": m.actions,
         "observations": m.observations,
