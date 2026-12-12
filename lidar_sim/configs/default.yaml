@@ -82,3 +82,7 @@ run:
 
 evaluation:                 # analysis only; not part of config_hash
   d_targets: [0.01, 0.05, 0.10]   # failure rates at which T is read off the Pareto frontier (t8)
+
+pomdp:                      # the POMDP export (t10, pomdp_io.py / build_pomdp.py); not part of config_hash
+  lam: 50.0                 # λ: penalty of a failure (collision or wrong DECLARE), objective E[T] + λ P(fail)
+  gamma: 0.999              # discount, a solver requirement (report sensitivity to 0.99)

@@ -371,11 +371,11 @@ Use the VL53L4CD datasheet (1–1300 mm, 18° FoV) and predecessor measurements 
 
 **`t10` (A).** The written chapter states §3 formally.
 - `pomdp_io.write_cassandra(model, λ, γ, path)` emits the Cassandra `.pomdp` format:
-  - `discount`, `values: reward`, `states: N+1`, `actions: 9`, `observations: |O|+1` (with an extra `o_term`)
-  - `start:` b₀
+  - `discount`, `values: reward`, `states: N+2`, `actions: 9`, `observations: |O|+1` (with an extra `o_term`)
+  - `start:` an `init` state whose every action leads to b₀ for free, so the first observation comes before the first real action as in D7 (see `docs/explanations/t10_pomdp_formulation.md` §2.8)
   - sparse `T:` and `O:` lines, plus `R:` lines
 - ⊥ self-loops with observation `o_term`.
-- Size check, 5×5 with R=2: 26 states × 257 observations × 9 actions. Small.
+- Size check, 5×5 with R=2: 27 states × at most 257 observations × 9 actions (only the codes that can occur are written: 177–230). Small.
 - Validate by loading in SARSOP (`t10.2`) **and** by a round-trip parser test against `Model`.
 
 **`t11` Project A in POMDP terms (B).** Express §5.1 as a policy π(b) on the same belief space.
