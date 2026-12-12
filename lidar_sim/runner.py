@@ -53,12 +53,14 @@ Cell = tuple[int, int]
 LEAD_COLUMNS = (
     "run_id", "seed", "maze", "maze_hash", "policy", "policy_params_json",
     "T", "outcome", "failed", "n_moves",
-    "steps_to_loc", "final_P_goal", "n_fallbacks",
+    "steps_to_loc", "final_P_goal", "n_fallbacks", "n_forced", "n_mode_switches", "n_sideways",
     "start_r", "start_c", "final_r", "final_c",
     "collision_action", "collision_direction", "collision_k",
 )
 TAIL_COLUMNS = ("wall_time_ms", "config_hash")
-POLICY_STAT_COLUMNS = ("steps_to_loc", "final_P_goal", "n_fallbacks")
+POLICY_STAT_COLUMNS = (
+    "steps_to_loc", "final_P_goal", "n_fallbacks", "n_forced", "n_mode_switches", "n_sideways",
+)
 
 
 # --------------------------------------------------------------------------
