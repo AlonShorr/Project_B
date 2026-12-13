@@ -57,7 +57,7 @@ def export(cfg, maze, out: str | Path):
         f"declare_cost={cfg.episode.declare_cost}",
         f"motion p_steps={cfg.to_motion_params().p_steps} p_drift={cfg.motion.p_drift} "
         f"wall_mode={cfg.motion.wall_mode}; sensing R={cfg.sensing.R} p_miss={cfg.sensing.p_miss}",
-        f"{len(m.states)} states (cells c<r>_<c> + term), {len(m.actions)} actions, "
+        f"{len(m.states)} states (cells c<r>_<c>, init, term), {len(m.actions)} actions, "
         f"{len(m.observations)} observations (rays N,E,S,W; x = no wall seen; o_term)",
         f"config_hash={cfg.config_hash(maze.maze_hash)} (simulator part; lambda/gamma are above)",
     ]
