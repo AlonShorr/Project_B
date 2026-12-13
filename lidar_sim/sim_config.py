@@ -14,8 +14,9 @@ never silently fall back to a default. Missing keys raise as well.
 canonical JSON of the resolved config plus the maze content hash. It leaves
 out the ``run`` section (seeds, counts, output path and worker count do not
 change the experiment), the ``evaluation`` section (the target failure rates d
-only matter for the analysis) and the parameter entries of policies other than
-the selected one.
+only matter for the analysis), the ``pomdp`` section (λ and γ only shape the
+exported .pomdp file; a solved policy is run through its own policy entry) and
+the parameter entries of policies other than the selected one.
 """
 
 from __future__ import annotations
@@ -282,6 +283,21 @@ class EvaluationConfig:
         _set(self, "d_targets", values)
 
 
+@dataclass(frozen=True)
+class PomdpConfig:
+    # The POMDP export (t10, pomdp_io.py): R = -(step_cost + λ C) per move,
+    # -λ for a wrong DECLARE. They do not change a simulated run, so they are
+    # not part of config_hash.
+    lam: float
+    gamma: float
+
+    def __post_init__(self):
+        _set(self, "lam", check_float(self.lam, "pomdp.lam", 0.0))
+        _set(self, "gamma", check_float(self.gamma, "pomdp.gamma", 0.0, 1.0))
+        if self.gamma <= 0.0 or self.gamma >= 1.0:
+            raise ConfigError(f"pomdp.gamma must be inside (0, 1) for an infinite-horizon solver, got {self.gamma}")
+
+
 SECTIONS: dict[str, type] = {
     "maze": MazeConfig,
     "motion": MotionConfig,
@@ -291,6 +307,7 @@ SECTIONS: dict[str, type] = {
     "policy": PolicyConfig,
     "run": RunConfig,
     "evaluation": EvaluationConfig,
+    "pomdp": PomdpConfig,
 }
 
 
@@ -304,6 +321,7 @@ class SimConfig:
     policy: PolicyConfig
     run: RunConfig
     evaluation: EvaluationConfig
+    pomdp: PomdpConfig
 
     # -- construction --------------------------------------------------------
 
@@ -343,6 +361,7 @@ class SimConfig:
         data = self.to_dict()
         del data["run"]
         del data["evaluation"]
+        del data["pomdp"]
         data["policy"]["params"] = {self.policy.name: data["policy"]["params"][self.policy.name]}
         return data
 
