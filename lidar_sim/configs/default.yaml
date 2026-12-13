@@ -61,7 +61,7 @@ projecta:                   # thresholds of the Project A heuristic (t7)
   move_cost: 0.1            # nats per move, active_localization.select_best_action
 
 policy:
-  name: oracle_bfs          # random | oracle_bfs | projecta
+  name: oracle_bfs          # random | oracle_bfs | projecta | alpha
   params:                   # one entry per policy; only the entry for `name` is used
     random:
       declare_after: 20     # DECLARE after this many random moves
@@ -73,6 +73,9 @@ policy:
     projecta:               # Project A heuristic (t7, projecta.py); thresholds come from the
                             # `projecta:` section above, so sweeps use --set projecta.<key>=...
       diagonal: true        # localize and travel with 8 directions (false: 4 cardinal)
+    alpha:                  # a solved POMDP policy (t13): alpha vectors over the cells of one maze
+      pomdp_file: null      # the .pomdp written by build_pomdp.py (its .obs.json must sit next to it)
+      policy_file: null     # the solver's .policy file (APPL / SARSOP XML)
 
 run:
   n_runs: 1000

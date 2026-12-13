@@ -49,7 +49,7 @@ import io
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, TextIO
+from typing import Iterable, Sequence, TextIO
 
 import numpy as np
 
@@ -445,3 +445,79 @@ def to_string(model: PomdpModel, comments: Iterable[str] = ()) -> str:
     buf = io.StringIO()
     write_cassandra(model, buf, comments)
     return buf.getvalue()
+
+
+# --------------------------------------------------------------------------
+# Alpha-vector policies (APPL / SARSOP .policy files, t13)
+# --------------------------------------------------------------------------
+
+def read_policy_xml(source: str | Path) -> tuple[np.ndarray, np.ndarray]:
+    """Read an APPL ``.policy`` file into ``(Gamma, actions)``.
+
+    ``Gamma[k]`` is the k-th alpha vector over the file's states and
+    ``actions[k]`` its action index. Both the dense ``<Vector>`` and the
+    ``<SparseVector><Entry>i v</Entry>...`` forms are read. ``obsValue`` is
+    only used by factored (MOMDP) models and must be 0 here.
+    """
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(source).getroot()
+    block = root.find("AlphaVector")
+    if block is None:
+        raise ValueError(f"{source}: no <AlphaVector> element")
+    length = int(block.get("vectorLength"))
+    vectors, actions = [], []
+    for el in block:
+        if el.get("obsValue", "0") != "0":
+            raise ValueError(f"{source}: obsValue != 0 (factored model) is not supported")
+        v = np.zeros(length)
+        if el.tag == "Vector":
+            vals = np.array([float(x) for x in (el.text or "").split()])
+            if vals.size != length:
+                raise ValueError(f"{source}: vector of length {vals.size}, expected {length}")
+            v[:] = vals
+        elif el.tag == "SparseVector":
+            for entry in el.findall("Entry"):
+                i, val = entry.text.split()
+                v[int(i)] = float(val)
+        else:
+            continue
+        vectors.append(v)
+        actions.append(int(el.get("action")))
+    if not vectors:
+        raise ValueError(f"{source}: no alpha vectors")
+    declared = block.get("numVectors")
+    if declared is not None and int(declared) != len(vectors):
+        raise ValueError(f"{source}: numVectors={declared} but {len(vectors)} vectors were read")
+    return np.vstack(vectors), np.asarray(actions, dtype=np.int64)
+
+
+def write_policy_xml(gamma: np.ndarray, actions: Sequence[int], out: str | Path, model_name: str = "") -> None:
+    """Write alpha vectors in APPL's ``.policy`` format (dense vectors)."""
+    gamma = np.atleast_2d(np.asarray(gamma, dtype=float))
+    lines = [
+        '<?xml version="1.0" encoding="ISO-8859-1"?>',
+        f'<Policy version="0.1" type="value" model="{model_name}">',
+        f'<AlphaVector vectorLength="{gamma.shape[1]}" numObsValue="1" numVectors="{gamma.shape[0]}">',
+    ]
+    for v, a in zip(gamma, actions):
+        lines.append(f'<Vector action="{int(a)}" obsValue="0">' + " ".join(repr(float(x)) for x in v) + " </Vector>")
+    lines += ["</AlphaVector>", "</Policy>", ""]
+    Path(out).write_text("\n".join(lines), encoding="ascii")
+
+
+def qmdp_alpha_vectors(model: PomdpModel, tol: float = 1e-9, max_iter: int = 100_000) -> np.ndarray:
+    """One alpha vector per action, ``Q_MDP(s, a)`` (Littman et al. 1995).
+
+    The fully observable MDP on the file's T and R, solved by value iteration.
+    A valid (lower-quality) alpha-vector policy: used to test the policy
+    reader and AlphaPolicy without a solver, and as the QMDP baseline.
+    """
+    V = np.zeros(len(model.states))
+    for _ in range(max_iter):
+        Q = model.R + model.discount * (model.T @ V)        # (A, S)
+        V_new = Q.max(axis=0)
+        if np.max(np.abs(V_new - V)) < tol:
+            return model.R + model.discount * (model.T @ V_new)
+        V = V_new
+    raise RuntimeError("value iteration did not converge")
