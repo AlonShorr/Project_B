@@ -229,10 +229,13 @@ class ProjectAPolicy(Policy):
         from projecta import ProjectAParams
 
         super().__init__(**params)
-        if thresholds is None:   # default.yaml is the only source of defaults
-            from sim_config import load_config
-
-            thresholds = load_config().projecta
+        if thresholds is None:
+            # Loading default.yaml here would silently ignore the config the caller
+            # loaded (review of PR #4, item 7), so the thresholds must be explicit.
+            raise ValueError(
+                "the projecta policy needs its thresholds: use make_policy(..., cfg=cfg) "
+                "or ProjectAPolicy(thresholds=...)"
+            )
         self.thresholds = ProjectAParams.from_mapping(thresholds)
         self.params = {**self.params, **self.thresholds.as_dict()}
         self._models: dict[tuple, Any] = {}
@@ -240,7 +243,9 @@ class ProjectAPolicy(Policy):
 
     @classmethod
     def from_config(cls, params, cfg=None):
-        return cls(thresholds=None if cfg is None else cfg.projecta, **dict(params))
+        if cfg is None:
+            raise ValueError("make_policy('projecta', ...) needs cfg= (the thresholds live in its projecta section)")
+        return cls(thresholds=cfg.projecta, **dict(params))
 
     def reset(self, env_info, rng):
         from projecta import Model, ProjectAAgent
@@ -262,7 +267,14 @@ class ProjectAPolicy(Policy):
 
     def episode_stats(self):
         a = self.agent
-        return {"steps_to_loc": a.steps_to_loc, "final_P_goal": round(a.p_goal, 6), "n_fallbacks": a.n_fallbacks}
+        return {
+            "steps_to_loc": a.steps_to_loc,
+            "final_P_goal": round(a.p_goal, 6),
+            "n_fallbacks": a.n_fallbacks,
+            "n_forced": a.n_forced,
+            "n_mode_switches": a.n_mode_switches,
+            "n_sideways": a.n_sideways,
+        }
 
 
 class AlphaPolicy(Policy):

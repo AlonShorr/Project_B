@@ -39,9 +39,9 @@ motion:
 
 sensing:                    # sensing.py (t4) / config.SENSING_*; runner.py passes it to GridEnv
   R: 2                      # ray range in cells: |O| = (R+2)^4 = 256
-  rays: 4                   # 4 cardinal rays (or 8)
-  p_miss: 0.05              # each wall in range is missed independently
-  miss_mode: skip_to_next   # D6: skip_to_next | first_only
+  rays: 4                   # 4 cardinal rays (the only value sensing.py implements)
+  p_miss: 0.05              # each wall in range is missed independently; in [0, 1)
+  miss_mode: skip_to_next   # D6 (first_only is not implemented)
 
 episode:
   max_steps: 400            # config.MAX_EPISODE_STEPS; then TIMEOUT (longest 16x16 path is 109 moves)

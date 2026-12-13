@@ -41,8 +41,10 @@ CONFIG_DIR = Path(__file__).resolve().parent / "configs"
 DEFAULT_CONFIG_PATH = CONFIG_DIR / "default.yaml"
 
 DIAG_RULES = ("both_L_open",)
-MISS_MODES = ("skip_to_next", "first_only")
-RAY_COUNTS = (4, 8)
+# Only what sensing.py implements: 4 cardinal rays, D6 skip_to_next misses. 8 rays and
+# first_only stay in ROADMAP_TECHNICAL.md as options; add them here when sensing.py has them.
+MISS_MODES = ("skip_to_next",)
+RAY_COUNTS = (4,)
 MAX_EXTRA_MASS = 0.95   # discrete_noise.mix_extra_outcomes caps extra_stay + extra_over here
 
 
@@ -177,7 +179,10 @@ class SensingConfig:
     def __post_init__(self):
         _set(self, "R", check_int(self.R, "sensing.R", lo=1))
         _set(self, "rays", check_choice(check_int(self.rays, "sensing.rays"), "sensing.rays", RAY_COUNTS))
-        _set(self, "p_miss", check_float(self.p_miss, "sensing.p_miss", 0.0, 1.0))
+        p_miss = check_float(self.p_miss, "sensing.p_miss", 0.0, 1.0)
+        if p_miss >= 1.0:   # SensingParams needs p_miss < 1: a sensor that misses every wall says nothing
+            raise ConfigError(f"sensing.p_miss must be in [0, 1), got {p_miss!r}")
+        _set(self, "p_miss", p_miss)
         check_choice(self.miss_mode, "sensing.miss_mode", MISS_MODES)
 
 
