@@ -29,6 +29,13 @@ What changed against Project A (see the table in ROADMAP_TECHNICAL.md §5.1):
 - Collision risk is gated by ``eps_col``. When every move is riskier than
   ``eps_col`` the least risky move is taken and counted (``n_forced``).
 - DECLARE is a belief decision (``tau_declare``), not "the true pose is the goal".
+- Sideways travel cannot loop (t7.3): while the distance to the goal stays the
+  same, the MAP cells already visited on that plateau are not entered again, so
+  the robot cannot go A, B, A, B, ... until TIMEOUT. With no new sideways cell,
+  it localizes instead, which is what removes the risky belief mass.
+- On a goal MAP cell with ``b(G) < tau_declare`` the robot stays in or next to
+  the goal: it prefers a safe move into another goal cell, then one to a cell
+  one step from the goal, and takes the most informative of those.
 
 This module has no dependency on the runner; ``policies.ProjectAPolicy`` wraps
 ``ProjectAAgent`` for it.
@@ -322,6 +329,9 @@ class ProjectAAgent:
         self.steps_to_loc: int | None = None
         self.n_forced = 0         # moves taken although every move was riskier than eps_col
         self.n_mode_switches = 0
+        self.n_sideways = 0       # travel moves that kept the distance to the goal
+        self.plateau: set[Cell] = set()   # MAP cells visited at the current distance (t7.3)
+        self.plateau_dist: float | None = None
         self.trace: list[tuple[Mode, Action]] = []
 
     @property
@@ -375,7 +385,14 @@ class ProjectAAgent:
     def _switch(self, mode: Mode) -> None:
         self.mode = mode
         self.n_mode_switches += 1
-        if mode is Mode.TRAVELING and self.steps_to_loc is None:
+        self.plateau.clear()
+        self.plateau_dist = None
+        if mode is Mode.TRAVELING:
+            self._mark_traveling()
+
+    def _mark_traveling(self) -> None:
+        """First travel move of the episode, from either path into travel."""
+        if self.steps_to_loc is None:
             self.steps_to_loc = self.t
 
     def _localize(self, safe: list[MoveScore], allow_travel: bool = False) -> Action:
@@ -384,27 +401,59 @@ class ProjectAAgent:
         if allow_travel and best.gain - self.p.move_cost <= 0.0:
             a = self._travel(safe)
             if a is not None:
+                self._mark_traveling()   # travels without switching mode (review of PR #4, item 5)
                 return a
         return best.action
 
     def _travel(self, safe: list[MoveScore]) -> Action | None:
         """A safe move that brings the MAP cell closer to the goal (or keeps the distance).
 
-        Returns None when the MAP cell is a goal cell or no safe move helps.
+        Returns None when no safe move helps. On a goal MAP cell it returns the
+        safe move that stays closest to the goal (see ``_hold_goal``).
         """
         m = self.model
         cell = divmod(int(np.argmax(self.belief)), m.cols)
         here = float(m.dist[cell])
         if here == 0.0:
-            return None
+            return self._hold_goal(cell, safe)
+        if self.plateau_dist != here:
+            self.plateau = set()
+            self.plateau_dist = here
+        self.plateau.add(cell)
         after = next_cell_distances(m.wall_map, m.dist, cell, m.moves)
         by_action = {s.action: s for s in safe}
         options = [(d, by_action[a].risk, int(a)) for a, d in after.items() if a in by_action and d <= here]
         if not options:
             return None
         d, _, a = min(options)
-        if d == here:
-            # Only sideways moves are safe; prefer one that also gains information.
-            sideways = [by_action[Action(a)] for dd, _, a in options if dd == here]
-            return max(sideways, key=lambda s: s.gain).action
-        return Action(a)
+        if d < here:
+            return Action(a)
+        # Only sideways moves are safe. Never re-enter a cell of this plateau
+        # (t7.3: otherwise A, B, A, B, ... until TIMEOUT); prefer the most informative.
+        sideways = [by_action[Action(a)] for _, _, a in options
+                    if self._next_cell(cell, Action(a)) not in self.plateau]
+        if not sideways:
+            return None
+        self.n_sideways += 1
+        return max(sideways, key=lambda s: s.gain).action
+
+    def _hold_goal(self, cell: Cell, safe: list[MoveScore]) -> Action | None:
+        """MAP cell is a goal but b(G) < tau_declare: keep the robot at the goal.
+
+        Prefer a safe move into another goal cell (the 2x2 centre of a 16x16
+        maze), else one to a cell one step from the goal, and take the most
+        informative of them. None if no safe move qualifies.
+        """
+        m = self.model
+        after = next_cell_distances(m.wall_map, m.dist, cell, m.moves)
+        by_action = {s.action: s for s in safe}
+        for limit in (0.0, 1.0):
+            near = [by_action[a] for a, d in after.items() if a in by_action and d <= limit]
+            if near:
+                return max(near, key=lambda s: s.gain).action
+        return None
+
+    @staticmethod
+    def _next_cell(cell: Cell, a: Action) -> Cell:
+        dr, dc = DIR_DELTAS[int(a)]
+        return cell[0] + dr, cell[1] + dc

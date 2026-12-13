@@ -11,9 +11,10 @@ import pytest
 
 import maze_bank
 from grid_env import GridEnv
-from motion_model import Action, MotionParams, Outcome, cell_index
+from motion_model import DIR_DELTAS, Action, MotionParams, Outcome, cell_index
 from policies import EnvInfo, ProjectAPolicy, make_policy
 from projecta import (
+    Mode,
     Model,
     ProjectAAgent,
     ProjectAParams,
@@ -76,9 +77,14 @@ def test_positive_gain_from_uniform_belief():
 
 
 def test_two_mode_belief_gets_resolved():
-    """Two distant cells that look the same: one move should tell them apart."""
+    """Two distant cells that look the same: one safe move tells them apart (gain = ln 2).
+
+    Checked for every distant look-alike pair in every 5x5 maze, so the test
+    cannot pass without asserting anything (review of PR #4, item 8).
+    """
     det = MotionParams.deterministic()
     clean = SensingParams(2, 0.0)
+    n_pairs = 0
     for name in SMALL:
         m = _model(name, det, clean)
         sig = noiseless_signatures(m.wall_map, 2)
@@ -86,18 +92,15 @@ def test_two_mode_belief_gets_resolved():
             (i, j) for i in range(sig.size) for j in range(i + 1, sig.size)
             if sig[i] == sig[j] and max(abs(i // m.cols - j // m.cols), abs(i % m.cols - j % m.cols)) >= 2
         ]
-        if not pairs:
-            continue
-        i, j = pairs[0]
-        b = np.zeros(sig.size)
-        b[[i, j]] = 0.5
-        assert not is_localized(b, m.rows, m.cols, PARAMS)
-        best = max((s for s in score_moves(b, m.T, m.C, m.Z_used, m.moves) if s.risk == 0.0),
-                   key=lambda s: s.gain, default=None)
-        if best is not None and best.gain > 0:
-            assert best.gain == pytest.approx(np.log(2))
-            return
-    pytest.skip("no small maze has a resolvable distant look-alike pair")
+        for i, j in pairs:
+            b = np.zeros(sig.size)
+            b[[i, j]] = 0.5
+            assert not is_localized(b, m.rows, m.cols, PARAMS)
+            safe = [s for s in score_moves(b, m.T, m.C, m.Z_used, m.moves) if s.risk == 0.0]
+            assert safe, (name, i, j)
+            assert max(s.gain for s in safe) == pytest.approx(np.log(2)), (name, i, j)
+            n_pairs += 1
+    assert n_pairs > 0
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +149,22 @@ def test_needs_sensing():
     spec = maze_bank.load_maze("small/simple")
     env = GridEnv(spec.wall_map, spec.goal_cells, params=CFG.to_motion_params())
     with pytest.raises(ValueError, match="sensing"):
-        ProjectAPolicy().reset(EnvInfo.from_env(env), np.random.default_rng(0))
+        ProjectAPolicy(thresholds=PARAMS).reset(EnvInfo.from_env(env), np.random.default_rng(0))
+
+
+def test_thresholds_must_be_explicit():
+    """Review of PR #4, item 7: no silent fallback to default.yaml."""
+    with pytest.raises(ValueError, match="cfg"):
+        make_policy("projecta")
+    with pytest.raises(ValueError, match="thresholds"):
+        ProjectAPolicy()
+
+
+@pytest.mark.parametrize("override", ["sensing.rays=8", "sensing.miss_mode=first_only", "sensing.p_miss=1.0"])
+def test_config_rejects_sensing_values_sensing_py_cannot_run(override):
+    """Review of PR #4, items 3 and 4: fail at load time, not in every run."""
+    with pytest.raises(ConfigError):
+        CFG.replace([override])
 
 
 # ---------------------------------------------------------------------------
@@ -162,9 +180,14 @@ def _episodes(name, n, sensing=None):
         res = env.reset(seed)
         policy.reset(EnvInfo.from_env(env), np.random.default_rng(seed))
         while not env.done:
+            forced = policy.agent.n_forced
             a = policy.act(res.obs, {})
+            agent = policy.agent
             if a is Action.DECLARE:
-                assert policy.agent.p_goal >= PARAMS.tau_declare
+                assert agent.p_goal >= PARAMS.tau_declare
+            elif agent.n_forced == forced:
+                # the eps_col gate: an unforced move is never riskier than eps_col
+                assert float(agent.belief @ agent.model.C[a]) <= PARAMS.eps_col + 1e-12
             res = env.step(a)
         yield env.log, policy.agent
 
@@ -199,3 +222,88 @@ def test_runs_on_every_maze_through_the_runner():
         assert len(rows) == 3
         assert all(r["outcome"] != Outcome.RUNNING.value for r in rows)
         assert all(r["final_P_goal"] is not None and r["n_fallbacks"] == 0 for r in rows)
+
+
+# ---------------------------------------------------------------------------
+# Review of PR #4: sideways loop (t7.3), goal holding, statistics
+# ---------------------------------------------------------------------------
+
+def _corridor_model():
+    """3x5 open maze, goal (0, 1), a wall above (2, 3).
+
+    X = (2, 1) and Y = (2, 3) are both two steps from the goal. From Y every
+    move with a northward part hits the wall, so with b = 0.7 X + 0.3 Y every
+    distance-reducing move from the MAP cell X has risk 0.3 > eps_col, and only
+    the sideways moves E and W along the bottom row are safe.
+    """
+    from motion_model import WALL_UP, open_wall_map, set_wall
+
+    wall_map = open_wall_map(3, 5)
+    set_wall(wall_map, 2, 3, WALL_UP)
+    return Model.build(wall_map, [(0, 1)], MotionParams.deterministic(), SensingParams(2, 0.0))
+
+
+def _set_belief(agent, cells):
+    b = np.zeros(agent.model.rows * agent.model.cols)
+    for (r, c), p in cells.items():
+        b[cell_index(r, c, agent.model.cols)] = p
+    agent.filter.belief = b
+
+
+def test_sideways_travel_never_reenters_a_plateau_cell():
+    """t7.3: the robot cannot go A, B, A, B, ... between equal-distance cells.
+
+    Start with b = 0.7 X + 0.3 Y: the downhill moves are too risky and only E/W
+    are safe. Then keep only E/W as the safe set at every step, as when the
+    belief barely changes (the review's scenario). The bottom-row cells (2, 0),
+    (2, 1) and (2, 2) are all two steps from the goal, so every travel move is
+    sideways. Before the fix the robot went back and forth until TIMEOUT.
+    """
+    m = _corridor_model()
+    agent = ProjectAAgent(m, PARAMS)
+    agent.mode = Mode.TRAVELING
+    x = (2, 1)
+    _set_belief(agent, {x: 0.7, (2, 3): 0.3})
+    scores = score_moves(agent.belief, m.T, m.C, m.Z_used, m.moves)
+    assert {s.action for s in scores if s.risk <= PARAMS.eps_col} == {Action.E, Action.W}
+    visited = [x]
+    for _ in range(10):
+        _set_belief(agent, {x: 1.0})
+        scores = score_moves(agent.belief, m.T, m.C, m.Z_used, m.moves)
+        safe = [s for s in scores if s.action in (Action.E, Action.W)]
+        a = agent._travel(safe)
+        if a is None:          # plateau used up: _decide localizes instead
+            break
+        dr, dc = DIR_DELTAS[int(a)]
+        x = (x[0] + dr, x[1] + dc)
+        assert x not in visited, f"re-entered {x} after {visited}"
+        visited.append(x)
+    else:
+        pytest.fail(f"still travelling sideways after 10 moves: {visited}")
+    assert agent.n_sideways == len(visited) - 1 >= 1
+
+
+def test_on_goal_map_cell_robot_stays_next_to_the_goal():
+    """Review item 2: with b(G) < tau_declare on the goal, don't wander off."""
+    from motion_model import open_wall_map
+
+    m = Model.build(open_wall_map(5, 5), [(2, 2)], MotionParams.deterministic(), SensingParams(2, 0.0))
+    agent = ProjectAAgent(m, PARAMS)
+    agent.mode = Mode.TRAVELING
+    _set_belief(agent, {(2, 2): 0.6, (0, 0): 0.4})
+    scores = score_moves(agent.belief, m.T, m.C, m.Z_used, m.moves)
+    safe = [s for s in scores if s.risk <= PARAMS.eps_col]
+    a = agent._travel(safe)
+    assert a is not None
+    dr, dc = DIR_DELTAS[int(a)]
+    assert m.dist[2 + dr, 2 + dc] <= 1.0
+
+
+def test_policy_stats_reach_the_csv_row():
+    """Review items 5 and 6: steps_to_loc is set and the counters are exported."""
+    cfg = CFG.replace(["policy.name=projecta", "run.n_runs=20", "maze.name=small/m5_c"])
+    rows = run_batch(cfg)
+    for key in ("n_forced", "n_mode_switches", "n_sideways"):
+        assert all(isinstance(r[key], int) for r in rows), key
+    declared = [r for r in rows if r["outcome"] in ("success", "wrong_declaration")]
+    assert declared and all(r["steps_to_loc"] is not None for r in declared)

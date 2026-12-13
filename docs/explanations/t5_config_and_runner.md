@@ -194,7 +194,8 @@ policy.episode_stats()          # מדדים אופציונליים ל-CSV
 | `outcome` | `success` / `wrong_declaration` / `collision` / `timeout` |
 | `failed` | `1` לכל מה שאינו `success`, אחרת `0` |
 | `n_moves` | מספר התזוזות (בלי ה-`DECLARE`) |
-| `steps_to_loc`, `final_P_goal`, `n_fallbacks` | מדדים שהמדיניות מחזירה ב-`episode_stats()`. **ריקים כרגע** (יתמלאו ב-t7) |
+| `steps_to_loc`, `final_P_goal`, `n_fallbacks` | מדדים שהמדיניות מחזירה ב-`episode_stats()`. `projecta` ממלאת אותם; `random` ו-`oracle_bfs` משאירות ריק |
+| `n_forced`, `n_mode_switches`, `n_sideways` | של `projecta` בלבד: כמה פעמים כל התזוזות היו מסוכנות מ-`eps_col` והרובוט זז בכל זאת, כמה פעמים החליף מצב, וכמה תזוזות נסיעה היו הצידה |
 | `start_r`, `start_c` | תא ההתחלה (האמיתי) |
 | `final_r`, `final_c` | התא בסוף. בהתנגשות: התא האחרון לפני הקיר |
 | `collision_action`, `collision_direction`, `collision_k` | בהתנגשות: הכיוון שנצטווה, הכיוון שבפועל (אחרי סחיפה), ו-`k` שהוגרל. ריק אם לא הייתה התנגשות |
@@ -270,7 +271,7 @@ f4518eebc6985443-3,3,oracle_bfs,6.0,success,0,6,8,1,4,4,,0.05000000093715962,0.0
 
 - **חיישנים (t4):** `obs` תמיד `None`, וסעיף `sensing` נבדק ונכנס ל-hash ול-CSV אבל לא משפיע על כלום.
 - **מדיניות אמיתית (t7):** היוריסטיקת פרויקט A עם belief. סעיף `projecta` מחכה לה; גם הוא לא משפיע כרגע.
-- **עמודות ריקות:** `steps_to_loc`, `final_P_goal`, `n_fallbacks`.
+- **עמודות ריקות:** `steps_to_loc`, `final_P_goal`, `n_fallbacks` (אצל `random` ו-`oracle_bfs`; `projecta` ממלאת אותן מאז t7).
 - **סעיפי `pomdp` ו-`mujoco`** שמופיעים ב-ROADMAP §1.2 עוד לא קיימים בקובץ (כרגע הם היו נדחים כמפתח לא מוכר).
 - **ניתוח וגרפים (t8):** ה-CSV מוכן לזה, הקוד עוד לא.
 
