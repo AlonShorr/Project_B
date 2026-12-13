@@ -96,3 +96,10 @@ def test_plot_writes_a_png(tmp_path):
     rows = [{"T": t, "outcome": o, "maze": "m"} for t, o in ((3, "success"), (4, "collision"))]
     pts = pareto.mark_frontier([pareto.summarize_rows(rows, "a"), pareto.summarize_rows(rows[:1], "b")])
     assert pareto.plot_pareto(pts, tmp_path / "p.png").stat().st_size > 0
+
+
+def test_plot_leaves_off_points_above_max_fail(tmp_path):
+    pytest.importorskip("matplotlib")
+    rows = [{"T": t, "outcome": o, "maze": "m"} for t, o in ((3, "success"), (400, "timeout"))]
+    pts = pareto.mark_frontier([pareto.summarize_rows(rows[1:], "stuck"), pareto.summarize_rows(rows[:1], "ok")])
+    assert pareto.plot_pareto(pts, tmp_path / "p.png", max_fail=0.5).stat().st_size > 0

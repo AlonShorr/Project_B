@@ -35,7 +35,9 @@ python sweep_projecta.py --config configs/stress.yaml --mazes small/m5_a ... --e
 python sweep_projecta.py --mazes <כל המבוכים> --summary-only --out results/t8   # רק לבנות את summary.csv מחדש
 ```
 
-הסריקה כותבת CSV של ה-runner לכל זוג (מבוך, הגדרה) ומדלגת על CSV שכבר קיים, כך שאפשר לעצור ולהמשיך. בסוף היא כותבת `summary.csv`, ואם matplotlib מותקן גם `pareto.png` (גרף לכל מבוך, עם רווחי הסמך ועם החזית מודגשת). בסביבה שבה הרצנו לא היה matplotlib, אז אין עדיין גרף. ‏`plot_pareto` כתוב ומוכן.
+הסריקה כותבת CSV של ה-runner לכל זוג (מבוך, הגדרה) ומדלגת על CSV שכבר קיים, כך שאפשר לעצור ולהמשיך. בסוף היא כותבת `summary.csv`, ואם matplotlib מותקן גם `pareto.png` (גרף לכל מבוך, עם רווחי הסמך ועם החזית מודגשת). נקודות שנכשלות ביותר מ-50% מהריצות (ה-`ε_col = 0` שנתקעות) לא מצוירות, כי הן היו דוחסות את כל השאר לפינה. הכותרת של כל גרף אומרת כמה נקודות הושמטו. הגרפים של שתי הסריקות שמורים ב-`docs/data/t8/pareto_default.png` ו-`pareto_stress.png`.
+
+![Pareto, ברירת מחדל](../data/t8/pareto_default.png)
 
 ---
 
@@ -96,11 +98,11 @@ python sweep_projecta.py --mazes <כל המבוכים> --summary-only --out resu
 | `test_non_dominated_and_hull`, `test_hull_points_minimize_T_plus_lambda_fail` | החזית והקמור התחתון. כל נקודה שממזערת `T + λ·fail` עבור λ כלשהו נמצאת על הקמור |
 | `test_grid_has_at_least_20_configs_with_distinct_ids`, `test_eps_col_option_narrows_the_grid` | הרשת |
 | `test_sweep_runs_writes_summary_and_resumes` | סריקה קטנה מקצה לקצה, דילוג על CSV קיים, ו-`--summary-only` |
+| `test_plot_writes_a_png`, `test_plot_leaves_off_points_above_max_fail` | הגרף נכתב, גם כשחלק מהנקודות מושמטות |
 
 ---
 
 ## 6. מה נשאר
 
-- **הגרף (t8.1):** להתקין matplotlib (רשום ב-`requirements.txt`) ולהריץ `--summary-only`, שיצייר את `pareto.png`.
 - **לשלוח למנחה (t8.2).**
 - להחליט אם להרחיב את הרשת לפי סעיף 4.

@@ -178,8 +178,13 @@ def write_summary(points: Sequence[ParetoPoint], path: str | Path) -> Path:
     return path
 
 
-def plot_pareto(points: Sequence[ParetoPoint], out: str | Path, title: str = "") -> Path:
-    """One panel per maze: mean T (bootstrap CI) against failure rate (Wilson CI); frontier highlighted."""
+def plot_pareto(points: Sequence[ParetoPoint], out: str | Path, title: str = "",
+                max_fail: float | None = 0.5) -> Path:
+    """One panel per maze: mean T (bootstrap CI) against failure rate (Wilson CI); frontier highlighted.
+
+    Points failing more often than ``max_fail`` (the stuck eps_col=0 runs) would squash every other
+    point into one corner, so they are left off and counted in the panel title. ``None`` keeps all.
+    """
     import matplotlib
 
     matplotlib.use("Agg")
@@ -191,13 +196,17 @@ def plot_pareto(points: Sequence[ParetoPoint], out: str | Path, title: str = "")
     fig, axes = plt.subplots(rows, cols, figsize=(4.2 * cols, 3.6 * rows), squeeze=False)
     for ax, maze in zip(axes.flat, mazes):
         group = sorted((p for p in points if p.maze == maze), key=lambda p: p.fail)
+        n_off = 0
+        if max_fail is not None:
+            n_off = sum(p.fail > max_fail for p in group)
+            group = [p for p in group if p.fail <= max_fail]
         for p in group:
             ax.errorbar(p.fail, p.T, xerr=[[p.fail - p.fail_lo], [p.fail_hi - p.fail]],
                         yerr=[[p.T - p.T_lo], [p.T_hi - p.T]], fmt="o", ms=4,
                         color="C0" if p.non_dominated else "0.7", ecolor="0.8", elinewidth=0.8, zorder=2)
         front = [p for p in group if p.non_dominated]
         ax.plot([p.fail for p in front], [p.T for p in front], "-", color="C0", lw=1, zorder=1)
-        ax.set_title(maze)
+        ax.set_title(maze if not n_off else f"{maze} (+{n_off} off chart, fail > {max_fail:g})", fontsize=9)
         ax.set_xlabel("failure rate")
         ax.set_ylabel("mean T")
         ax.grid(alpha=0.3)
